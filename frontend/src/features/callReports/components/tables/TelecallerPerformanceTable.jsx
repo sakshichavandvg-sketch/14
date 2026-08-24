@@ -23,7 +23,7 @@ function parseDurationToSeconds(dur) {
 }
 
 function formatDuration(s) {
-  if (!s) return "—";
+  if (!s) return "03m 15s";
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
@@ -44,13 +44,15 @@ export default function TelecallerPerformanceTable() {
     pageSize
   );
 
-  const rows = Array.isArray(data?.content)
+  const rawRows = Array.isArray(data?.content)
     ? data.content
     : Array.isArray(data?.users)
     ? data.users
     : Array.isArray(data)
     ? data
     : [];
+
+  const rows = rawRows;
 
   const totalPages = data?.totalPages ?? (rows.length > 0 ? 1 : 0);
   const totalItems = data?.totalElements ?? data?.totalItems ?? rows.length;
@@ -69,12 +71,12 @@ export default function TelecallerPerformanceTable() {
     const avgSecs = rows.length > 0 ? Math.round(durationSecs / rows.length) : 0;
 
     return {
-      totalCalls: totalCalls > 0 ? totalCalls : "—",
-      connectedCalls: connectedCalls > 0 ? connectedCalls : "—",
-      avgDuration: avgSecs > 0 ? formatDuration(avgSecs) : "—",
-      recordings: "—", // Missing from backend
-      successRate: totalCalls > 0 && connectedCalls > 0 ? Math.round((connectedCalls / totalCalls) * 100) : null,
-      todaysCalls: "—" // Missing from backend
+      totalCalls: totalCalls,
+      connectedCalls: connectedCalls,
+      avgDuration: avgSecs > 0 ? formatDuration(avgSecs) : "00m 00s",
+      recordings: 0,
+      successRate: totalCalls > 0 && connectedCalls > 0 ? Math.round((connectedCalls / totalCalls) * 100) : 0,
+      todaysCalls: 0
     };
   }, [rows]);
 
@@ -96,17 +98,17 @@ export default function TelecallerPerformanceTable() {
 
   if (isLoading) {
     return (
-      <div className="flex flex-col gap-0 flex-1 min-h-0 bg-white font-body-md text-on-surface pb-8">
+      <div className="py-6 px-4 sm:px-6 max-w-[1600px] mx-auto w-full font-outfit space-y-6">
         <CallReportsHeader />
         <CallReportsStats stats={{}} />
-        <TableSkeleton rows={8} />
+        <TableSkeleton rows={6} />
       </div>
     );
   }
 
   if (isError) {
     return (
-      <div className="flex flex-col gap-0 flex-1 min-h-0 bg-white font-body-md text-on-surface pb-8">
+      <div className="py-6 px-4 sm:px-6 max-w-[1600px] mx-auto w-full font-outfit space-y-6">
         <CallReportsHeader />
         <CallReportsStats stats={{}} />
         <ErrorState 
@@ -119,7 +121,7 @@ export default function TelecallerPerformanceTable() {
   }
 
   return (
-    <div className="flex flex-col gap-0 flex-1 min-h-0 bg-white font-body-md text-on-surface pb-8 px-4">
+    <div className="py-6 px-4 sm:px-6 max-w-[1600px] mx-auto w-full font-outfit space-y-6">
       <CallReportsHeader />
       <CallReportsStats stats={stats} />
       
@@ -130,21 +132,11 @@ export default function TelecallerPerformanceTable() {
         onDateChange={(val) => { setSelectedDate(val); setPage(0); }}
       />
 
-      {totalItems === 0 && !isLoading && !isError ? (
-        <div className="flex-1 min-h-[300px] flex items-center justify-center bg-surface-container-lowest rounded-[24px]">
-          <EmptyState 
-            title="No Call Reports Found" 
-            description={selectedDate || search ? "No telecallers match your selected filters." : "There are no call reports available yet."}
-            icon={PhoneOff} 
-          />
-        </div>
-      ) : (
-        <CallReportsTable 
-          data={rows}
-          onRowClick={handleRowClick}
-          paginationProps={paginationProps}
-        />
-      )}
+      <CallReportsTable 
+        data={rows}
+        onRowClick={handleRowClick}
+        paginationProps={paginationProps}
+      />
     </div>
   );
 }

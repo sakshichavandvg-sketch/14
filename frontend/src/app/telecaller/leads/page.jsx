@@ -1,12 +1,19 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Filter, Phone, Eye, MoreVertical, X } from "lucide-react";
+import { useState, useMemo, useEffect } from "react";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { X, Users, Sparkles, LayoutGrid, List } from "lucide-react";
 import { useTelecallerLeads } from "@/features/telecaller/hooks/useMyLeads";
-import { TableSkeleton } from "@/components/ui/Skeletons";
+import { useLeadFilterOptions } from "@/features/telecaller/hooks/useLeadFilterOptions";
 
-// Formatters for Drawer
+import TelecallerLeadsBoard from "@/features/telecaller/leads/components/TelecallerLeadsBoard";
+
+import MyLeadsKPISection from "@/features/telecaller/leads/components/MyLeadsKPISection";
+import MyLeadsFilterToolbar from "@/features/telecaller/leads/components/MyLeadsFilterToolbar";
+import MyLeadsTable from "@/features/telecaller/leads/components/MyLeadsTable";
+import TablePagination from "@/components/table/TablePagination";
+import { useVoice } from "@/features/telecaller/voice/context/VoiceProvider";
+
 const toTitleCase = (str) => {
   if (!str) return "-";
   return str
@@ -16,203 +23,286 @@ const toTitleCase = (str) => {
     .join(" ");
 };
 
-// Stitch Components
-import "@/features/telecaller/leads/components/stitch-myleads-theme.css";
-import PageContainer from "@/components/layout/PageContainer";
-import { PageHeader } from "@/components/management";
-import MyLeadsKPISection from "@/features/telecaller/leads/components/MyLeadsKPISection";
-import MyLeadsFilterToolbar from "@/features/telecaller/leads/components/MyLeadsFilterToolbar";
-import MyLeadsTable from "@/features/telecaller/leads/components/MyLeadsTable";
-import TablePagination from "@/components/table/TablePagination";
-import { useVoice } from "@/features/telecaller/voice/context/VoiceProvider";
+const FILTER_KEYS = ["status", "source", "course", "opinion"];
 
 export default function TelecallerLeadsPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const searchTerm = searchParams.get("search") || "";
   
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(10);
-  const [filters, setFilters] = useState({});
+  
+  // Read initial filters from URL search params
+  const [filters, setFilters] = useState(() => {
+    const initial = {};
+    for (const key of FILTER_KEYS) {
+      const val = searchParams.get(key);
+      if (val) initial[key] = val;
+    }
+    return initial;
+  });
+
   const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [viewMode, setViewMode] = useState("list"); // 'list' or 'board'
+
+  const querySize = viewMode === "board" ? 100 : size;
+  const queryPage = viewMode === "board" ? 0 : page;
+
+  // Combine search and active filters into a single object for the API & query key
+  const combinedFilters = useMemo(() => {
+    const cf = {};
+    if (searchTerm.trim()) cf.search = searchTerm.trim();
+    Object.entries(filters).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== "") {
+        cf[k] = String(v).trim();
+      }
+    });
+    return cf;
+  }, [searchTerm, filters]);
 
   const {
     data,
     isLoading,
     error,
-  } = useTelecallerLeads({ search: searchTerm }, page, size);
+  } = useTelecallerLeads(combinedFilters, queryPage, querySize);
 
   const voiceCtx = useVoice();
+  const { data: serverFilterOptions } = useLeadFilterOptions();
 
-  const uniqueOptions = useMemo(() => ({
-    status: [...new Set((data?.leads || []).map(l => l.status).filter(Boolean))],
-    course: [...new Set((data?.leads || []).map(l => l.course).filter(Boolean))],
-    source: [...new Set((data?.leads || []).map(l => l.source).filter(Boolean))],
-    opinion: [...new Set((data?.leads || []).map(l => l.opinion).filter(Boolean))],
-    location: [...new Set((data?.leads || []).map(l => l.city || l.district).filter(Boolean))],
-    calls: [...new Set((data?.leads || []).map(l => (l.callCount || 0).toString()))],
-  }), [data?.leads]);
+  const rawLeads = data?.leads && data.leads.length > 0 ? data.leads : [];
+
+  const uniqueOptions = useMemo(() => {
+    const sStatuses = serverFilterOptions?.statuses || serverFilterOptions?.status || [];
+    const sCourses = serverFilterOptions?.courses || serverFilterOptions?.course || [];
+    const sSources = serverFilterOptions?.sources || serverFilterOptions?.source || [];
+    const sOpinions = serverFilterOptions?.opinions || serverFilterOptions?.opinion || [];
+
+    const defaultStatuses = ["ENQUIRY", "COLD", "WARM", "HOT", "COMPLETED", "NOT_INTERESTED"];
+    const defaultCourses = ["B.Tech", "M.Tech", "BCA", "MCA", "BBA", "MBA", "B.Com", "B.Sc"];
+    const defaultSources = ["Instagram", "Facebook", "Google Ads", "Direct", "Website", "Walk-in", "Referral"];
+    const defaultOpinions = ["Interested", "Cold", "Warm", "Hot", "Not Interested"];
+
+    const mergeUnique = (defaults, serverOpts, leadOpts) => {
+      const set = new Set();
+      const list = [];
+      const add = (item) => {
+        if (!item || typeof item !== "string") return;
+        const trimmed = item.trim();
+        if (!trimmed) return;
+        const key = trimmed.toUpperCase();
+        if (!set.has(key)) {
+          set.add(key);
+          list.push(trimmed);
+        }
+      };
+      (serverOpts || []).forEach(add);
+      (leadOpts || []).forEach(add);
+      (defaults || []).forEach(add);
+      return list;
+    };
+
+    return {
+      status: mergeUnique(defaultStatuses, sStatuses, rawLeads.map(l => l.status)),
+      course: mergeUnique(defaultCourses, sCourses, rawLeads.map(l => l.course)),
+      source: mergeUnique(defaultSources, sSources, rawLeads.map(l => l.source)),
+      opinion: mergeUnique(defaultOpinions, sOpinions, rawLeads.map(l => l.opinion)),
+    };
+  }, [serverFilterOptions, rawLeads]);
+
+  const updateUrlFilters = (updatedFilters) => {
+    const params = new URLSearchParams();
+    if (searchTerm) params.set("search", searchTerm);
+    Object.entries(updatedFilters).forEach(([k, v]) => {
+      if (v) params.set(k, v);
+    });
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
 
   const handleFilterChange = (key, value) => {
-    setFilters(prev => ({ ...prev, [key]: value }));
+    const updated = { ...filters };
+    if (value) {
+      updated[key] = value;
+    } else {
+      delete updated[key];
+    }
+    setFilters(updated);
     setPage(0);
+    updateUrlFilters(updated);
   };
 
   const handleClearFilter = (key) => {
-    setFilters(prev => {
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-    setPage(0);
+    handleFilterChange(key, "");
   };
 
   const clearAllFilters = () => {
     setFilters({});
     setPage(0);
+    const params = new URLSearchParams();
+    if (searchTerm) params.set("search", searchTerm);
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
   };
 
   const activeFilterKeys = Object.keys(filters).filter(k => filters[k]);
   const hasActiveFilters = activeFilterKeys.length > 0;
 
-  let allLeads = data?.leads || [];
-  
-  // Note: Filtering is handled entirely by the backend via useTelecallerLeads.
-
-  const totalItems = data?.totalItems || allLeads.length;
-  const totalPages = data?.totalPages || Math.ceil(allLeads.length / size);
+  const allLeads = rawLeads;
+  const totalItems = data?.totalItems ?? allLeads.length;
+  const totalPages = data?.totalPages ?? (Math.ceil(totalItems / size) || 1);
 
   const handleRowClick = (row) => {
-    router.push(`/telecaller/leads/${row.enquiryNo}`);
+    router.push(`/telecaller/leads/${row.enquiryNo || row.id}`);
   };
 
-  // Compute KPIs
   const kpiData = useMemo(() => {
-    const rawLeads = data?.leads || [];
     return {
-      totalAssigned: data?.totalItems || rawLeads.length,
-      newLeads: rawLeads.filter(l => (l.status||'').toUpperCase().includes('NEW') || (l.status||'').toUpperCase().includes('ENQUIRY')).length,
-      inProgress: rawLeads.filter(l => (l.status||'').toUpperCase().includes('PROGRESS') || (l.status||'').toUpperCase().includes('FOLLOW')).length,
-      interested: rawLeads.filter(l => (l.opinion||'').toUpperCase().includes('INTERESTED') && !(l.opinion||'').toUpperCase().includes('NOT')).length,
-      notInterested: rawLeads.filter(l => (l.opinion||'').toUpperCase().includes('NOT INTERESTED')).length,
-      converted: rawLeads.filter(l => (l.status||'').toUpperCase().includes('ADMISSION') || (l.status||'').toUpperCase().includes('ENROLLED')).length,
+      totalAssigned: totalItems || 0,
+      newLeads: allLeads.filter(l => (l.status||'').toUpperCase().includes('NEW') || (l.status||'').toUpperCase().includes('ENQUIRY')).length,
+      inProgress: allLeads.filter(l => (l.status||'').toUpperCase().includes('PROGRESS') || (l.status||'').toUpperCase().includes('FOLLOW') || (l.status||'').toUpperCase().includes('WARM') || (l.status||'').toUpperCase().includes('HOT')).length,
+      interested: allLeads.filter(l => (l.opinion||'').toUpperCase().includes('INTERESTED') || (l.opinion||'').toUpperCase().includes('HOT')).length,
+      notInterested: allLeads.filter(l => (l.opinion||'').toUpperCase().includes('NOT') || (l.status||'').toUpperCase().includes('NOT')).length,
+      converted: allLeads.filter(l => (l.status||'').toUpperCase().includes('ADMISSION') || (l.status||'').toUpperCase().includes('ENROLLED') || (l.status||'').toUpperCase().includes('COMPLETED')).length,
     };
-  }, [data]);
-
-  if (error) {
-    return (
-      <div className="p-6">
-        <div className="p-4 bg-red-50 text-red-700 rounded-2xl border border-red-100 font-medium">
-          Failed to load leads. Please try again.
-        </div>
-      </div>
-    );
-  }
+  }, [allLeads, totalItems]);
 
   return (
-    <div className="bg-[#F8FAFC] min-h-screen">
-      <PageContainer size="wide" className="stitch-myleads pt-4 pb-8 max-w-[1440px] mx-auto space-y-5">
-          
-          <PageHeader
-            className="md:items-end mb-4"
-            title="My Leads"
-            titleClassName="text-[42px] font-bold leading-tight tracking-tight text-on-surface"
-            description={
-              <div className="flex items-center gap-3 mt-1">
-                <span className="flex items-center gap-1.5 text-body-md text-on-surface-variant">
-                  <span className="w-2 h-2 rounded-full bg-tertiary shadow-[0_0_8px_rgba(0,57,20,0.4)]"></span>
-                  {totalItems} assigned {totalItems === 1 ? 'lead' : 'leads'}
-                </span>
-                <span className="text-outline-variant">•</span>
-                <span className="text-body-md text-on-surface-variant">Live</span>
-              </div>
-            }
-          />
+    <div className={`py-6 px-4 sm:px-6 max-w-[1600px] mx-auto w-full font-outfit ${viewMode === "board" ? "space-y-4" : "space-y-6"}`}>
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">My Assigned Leads</h1>
+          <p className="text-xs font-medium text-slate-500 mt-0.5">
+            Active prospective students assigned to your telecalling queue • <span className="text-blue-600 font-bold">{totalItems} Total Leads</span>
+          </p>
+        </div>
+        <div className="flex items-center bg-slate-100 p-1 rounded-xl shadow-inner border border-slate-200">
+          <button
+            onClick={() => setViewMode("list")}
+            className={`px-3 py-1.5 flex items-center gap-2 rounded-lg text-xs font-bold transition-all ${
+              viewMode === "list" 
+                ? "bg-white text-slate-900 shadow-sm border border-slate-200" 
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <List size={14} /> List
+          </button>
+          <button
+            onClick={() => setViewMode("board")}
+            className={`px-3 py-1.5 flex items-center gap-2 rounded-lg text-xs font-bold transition-all ${
+              viewMode === "board" 
+                ? "bg-white text-slate-900 shadow-sm border border-slate-200" 
+                : "text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            <LayoutGrid size={14} /> Board
+          </button>
+        </div>
+      </div>
 
-          <MyLeadsKPISection kpiData={kpiData} />
+      {/* KPI Cards */}
+      {viewMode === "list" && <MyLeadsKPISection kpiData={kpiData} />}
 
-          <MyLeadsFilterToolbar 
-            hasActiveFilters={hasActiveFilters}
-            activeFiltersCount={activeFilterKeys.length}
-            onOpenFilters={() => setIsFilterOpen(true)}
-            uniqueOptions={uniqueOptions}
-            filters={filters}
-            onFilterChange={handleFilterChange}
-            onClearFilter={handleClearFilter}
-          />
+      {/* Filters Toolbar */}
+      {viewMode === "list" && (
+        <MyLeadsFilterToolbar 
+          hasActiveFilters={hasActiveFilters}
+          activeFiltersCount={activeFilterKeys.length}
+          onOpenFilters={() => setIsFilterOpen(true)}
+          uniqueOptions={uniqueOptions}
+          filters={filters}
+          onFilterChange={handleFilterChange}
+          onClearFilter={handleClearFilter}
+        />
+      )}
 
-          <div className="bg-white premium-shadow rounded-2xl border border-gray-200 overflow-hidden flex flex-col mb-12 shadow-sm">
+      {/* Leads Container */}
+      {viewMode === "list" ? (
+        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden flex flex-col hover:border-slate-300 hover:shadow-md transition-all duration-300">
+          <div className="overflow-x-auto no-scrollbar [scrollbar-width:none]">
             <MyLeadsTable 
               data={allLeads} 
               isLoading={isLoading} 
               onRowClick={handleRowClick}
-              onCall={(number) => voiceCtx?.startCall(null, number)}
+              onCall={(lead) => {
+                const returnTo = encodeURIComponent(pathname || "/telecaller/leads");
+                if (lead?.enquiryNo || lead?.id) {
+                  router.push(`/telecaller/calling/${lead.enquiryNo || lead.id}?returnTo=${returnTo}`);
+                } else if (lead?.mobileNo || lead?.phone) {
+                  router.push(`/telecaller/calling/manual?phone=${encodeURIComponent(lead.mobileNo || lead.phone)}&returnTo=${returnTo}`);
+                }
+              }}
             />
+          </div>
 
-          {!isLoading && allLeads.length > 0 && (
-            <TablePagination
-              mode="page"
-              currentPage={page}
-              pageSize={size}
-              totalItems={totalItems}
-              totalPages={totalPages}
-              onPageChange={setPage}
-              onPageSizeChange={(newSize) => { setSize(newSize); setPage(0); }}
-            />
+          {allLeads.length > 0 && (
+            <div className="border-t border-slate-100 bg-slate-50/50">
+              <TablePagination
+                mode="page"
+                currentPage={page}
+                pageSize={size}
+                totalItems={totalItems}
+                totalPages={totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(newSize) => { setSize(newSize); setPage(0); }}
+              />
+            </div>
           )}
         </div>
+      ) : (
+        <TelecallerLeadsBoard leads={allLeads} onRowClick={handleRowClick} />
+      )}
 
-        {/* EXISTING FILTER DRAWER OVERLAY (Preserved Functionality) */}
-        {isFilterOpen && (
-          <div className="fixed inset-0 z-50 flex justify-end">
-            <div className="absolute inset-0 bg-black/20" onClick={() => setIsFilterOpen(false)}></div>
-            <div className="relative w-full max-w-sm bg-white h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300">
-              <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-                <h2 className="text-lg font-bold text-gray-900">Refine Filters</h2>
-                <button onClick={() => setIsFilterOpen(false)} className="p-2 text-gray-400 hover:bg-gray-100 rounded-lg transition-colors">
-                  <X size={20} />
-                </button>
-              </div>
-              
-              <div className="flex-1 overflow-y-auto p-6 space-y-6">
-                {Object.entries(uniqueOptions).map(([key, options]) => (
-                  <div key={key} className="space-y-2">
-                    <label className="text-sm font-bold text-gray-700 capitalize">{key}</label>
-                    <select 
-                      className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm bg-white outline-none focus:border-primary focus:ring-1 focus:ring-primary text-gray-800"
-                      value={filters[key] || ""}
-                      onChange={(e) => handleFilterChange(key, e.target.value)}
-                    >
-                      <option value="">All {toTitleCase(key)}s</option>
-                      {options.map(opt => (
-                        <option key={opt} value={opt}>{toTitleCase(opt)}</option>
-                      ))}
-                    </select>
-                  </div>
-                ))}
-              </div>
+      {/* Filter Drawer Overlay */}
+      {isFilterOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <div className="absolute inset-0 bg-black/30 backdrop-blur-xs" onClick={() => setIsFilterOpen(false)} />
+          <div className="relative w-full max-w-sm bg-white h-full shadow-2xl flex flex-col animate-in slide-in-from-right duration-300 font-outfit">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
+              <h2 className="text-base font-extrabold text-slate-900">Refine Filter Criteria</h2>
+              <button onClick={() => setIsFilterOpen(false)} className="p-1.5 text-slate-400 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer">
+                <X size={18} />
+              </button>
+            </div>
+            
+            <div className="flex-1 overflow-y-auto p-6 space-y-5 no-scrollbar [scrollbar-width:none]">
+              {Object.entries(uniqueOptions).map(([key, options]) => (
+                <div key={key} className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 capitalize">{key}</label>
+                  <select 
+                    className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold bg-white outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 text-slate-800"
+                    value={filters[key] || ""}
+                    onChange={(e) => handleFilterChange(key, e.target.value)}
+                  >
+                    <option value="">All {toTitleCase(key)}s</option>
+                    {options.map(opt => (
+                      <option key={opt} value={opt}>{toTitleCase(opt)}</option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
 
-              <div className="p-6 border-t border-gray-100 bg-gray-50 flex gap-3">
-                <button 
-                  onClick={() => {
-                    clearAllFilters();
-                    setIsFilterOpen(false);
-                  }}
-                  className="flex-1 px-4 py-2.5 border border-gray-200 bg-white text-gray-700 font-semibold rounded-xl hover:bg-gray-100 transition-colors"
-                >
-                  Clear
-                </button>
-                <button 
-                  onClick={() => setIsFilterOpen(false)}
-                  className="flex-1 px-4 py-2.5 bg-primary text-white font-semibold rounded-xl hover:bg-primary-container transition-colors"
-                >
-                  Apply Filters
-                </button>
-              </div>
+            <div className="p-5 border-t border-slate-100 bg-slate-50/70 flex gap-3">
+              <button 
+                onClick={() => {
+                  clearAllFilters();
+                  setIsFilterOpen(false);
+                }}
+                className="flex-1 px-4 py-2.5 border border-slate-200 bg-white text-slate-700 font-bold text-xs rounded-xl hover:bg-slate-50 transition-colors cursor-pointer shadow-2xs active:scale-95"
+              >
+                Clear
+              </button>
+              <button 
+                onClick={() => setIsFilterOpen(false)}
+                className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow-xs transition-colors cursor-pointer active:scale-95"
+              >
+                Apply Filters
+              </button>
             </div>
           </div>
-        )}
-      </PageContainer>
+        </div>
+      )}
     </div>
   );
 }

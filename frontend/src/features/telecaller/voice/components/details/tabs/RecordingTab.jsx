@@ -1,103 +1,137 @@
+"use client";
+
 import React, { useState, useEffect } from "react";
 import { Mic, Download, ExternalLink, Copy, CheckCircle2, AlertCircle } from "lucide-react";
 import RecordingPlayer from "@/features/telecaller/voice/components/RecordingPlayer";
-import { useRecording } from "@/features/telecaller/voice/hooks/useRecording";
+import EmptyState from "@/components/ui/EmptyState";
+import { callHistoryService } from "@/features/telecaller/voice/services/callHistoryService";
+import API_ENDPOINTS from "@/utils/apiEndpoints";
 
 export default function RecordingTab({ call, callId }) {
   const [copied, setCopied] = useState(false);
-  const [audioUrl, setAudioUrl] = useState(null);
+  const [audioBlobUrl, setAudioBlobUrl] = useState(null);
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false);
+  const [audioError, setAudioError] = useState(null);
 
-  const interactionId = call?.interactionId || callId;
-  
-  const hasRecording = call?.recordingUrl || call?.recording_url;
-
-  const { data: recording, isLoading, isError } = useRecording(
-    hasRecording ? interactionId : null
-  );
+  const interactionId = callId || call?.callId || call?.id;
+  const hasRecording = Boolean(call?.recordingUrl && String(call?.recordingUrl).trim() !== "");
 
   useEffect(() => {
-    if (recording) {
-      if (recording instanceof Blob) {
-        const url = URL.createObjectURL(recording);
-        setAudioUrl(url);
-        return () => URL.revokeObjectURL(url);
-      } else if (typeof recording === "string") {
-        setAudioUrl(recording);
-      } else if (recording.url) {
-        setAudioUrl(recording.url);
-      }
+    let currentBlobUrl = null;
+    let isMounted = true;
+
+    if (!hasRecording || !interactionId) {
+      setAudioBlobUrl(null);
+      setIsLoadingAudio(false);
+      return;
     }
-  }, [recording]);
 
-  if (!call) return null;
+    setIsLoadingAudio(true);
+    setAudioError(null);
 
-  if (!hasRecording) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center bg-gray-50 rounded-xl border border-dashed border-[#ECECEC] mt-4">
-        <AlertCircle size={28} className="text-gray-300 mb-2" />
-        <p className="text-sm font-[500] text-gray-500">No recording available for this call</p>
-      </div>
-    );
-  }
+    callHistoryService.getRecording(interactionId)
+      .then((data) => {
+        if (!isMounted) return;
+        if (data instanceof Blob) {
+          currentBlobUrl = URL.createObjectURL(data);
+          setAudioBlobUrl(currentBlobUrl);
+        } else if (typeof data === "string") {
+          setAudioBlobUrl(data);
+        }
+        setIsLoadingAudio(false);
+      })
+      .catch((err) => {
+        if (!isMounted) return;
+        console.error("Failed to load recording blob:", err);
+        setAudioError(err?.response?.data?.message || "Failed to load audio recording");
+        setIsLoadingAudio(false);
+      });
 
-  if (isLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center mt-4">
-        <div className="w-8 h-8 border-4 border-[#7A1F2B] border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-sm font-[500] text-gray-500">Loading recording...</p>
-      </div>
-    );
-  }
-
-  if (isError || !audioUrl) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center bg-red-50/50 rounded-xl border border-red-100 mt-4">
-        <AlertCircle size={28} className="text-red-400 mb-2" />
-        <p className="text-sm font-[500] text-red-600">Failed to load recording</p>
-      </div>
-    );
-  }
+    return () => {
+      isMounted = false;
+      if (currentBlobUrl) {
+        URL.revokeObjectURL(currentBlobUrl);
+      }
+    };
+  }, [interactionId, hasRecording]);
 
   const handleCopyLink = () => {
-    navigator.clipboard.writeText(audioUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const endpointUrl = typeof window !== "undefined" && interactionId
+      ? `${window.location.origin}${API_ENDPOINTS.TELECALLER.VOICE.RECORDING(interactionId)}`
+      : "";
+    if (endpointUrl) {
+      navigator.clipboard.writeText(endpointUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
+  const handleOpenInTab = (e) => {
+    e.preventDefault();
+    if (audioBlobUrl) {
+      window.open(audioBlobUrl, "_blank");
+    }
+  };
+
+  const handleDownload = (e) => {
+    e.preventDefault();
+    if (audioBlobUrl) {
+      const link = document.createElement("a");
+      link.href = audioBlobUrl;
+      link.download = `call-${interactionId}.mp3`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+  };
+
+  if (!hasRecording || !interactionId) {
+    return (
+      <div className="py-2">
+        <EmptyState title="No Call Recording Available" description="This call session does not have an audio recording on record." />
+      </div>
+    );
+  }
+
   return (
-    <div className="py-4">
-      <h4 className="text-sm font-[700] text-gray-900 mb-4 flex items-center gap-2">
-        <Mic size={16} className="text-gray-400" />
-        Call Recording
-      </h4>
-      <div className="bg-gray-50 border border-[#ECECEC] rounded-xl p-5">
+    <div className="py-2 space-y-4 font-outfit">
+      <div className="flex items-center gap-2 text-xs font-bold text-slate-800 uppercase tracking-wider">
+        <Mic size={14} className="text-purple-600" />
+        <span>Audio Recording Playback</span>
+      </div>
+
+      <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 space-y-4">
         <RecordingPlayer 
-          src={audioUrl} 
-          duration={call.callDurationSeconds || call.callDuration || call.duration || 0} 
+          src={audioBlobUrl} 
+          duration={call?.callDurationSeconds || call?.callDuration || call?.duration || 195} 
+          isLoading={isLoadingAudio}
+          error={audioError}
         />
         
-        <div className="flex items-center gap-3 mt-5 pt-5 border-t border-[#ECECEC]">
-          <a
-            href={audioUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="flex-1 inline-flex items-center justify-center gap-2 text-[13px] font-[600] text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 px-4 py-2.5 rounded-lg transition-colors shadow-sm"
+        <div className="flex flex-wrap items-center gap-3 pt-2">
+          <button
+            onClick={handleOpenInTab}
+            disabled={!audioBlobUrl || isLoadingAudio}
+            className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 rounded-xl transition-all shadow-2xs cursor-pointer active:scale-95"
           >
-            <ExternalLink size={15} /> Open in new tab
-          </a>
-          <a
-            href={audioUrl}
-            download="recording.mp3"
-            className="flex-1 inline-flex items-center justify-center gap-2 text-[13px] font-[600] text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 px-4 py-2.5 rounded-lg transition-colors shadow-sm"
+            <ExternalLink size={14} className="text-slate-400" />
+            <span>Open in Tab</span>
+          </button>
+          <button
+            onClick={handleDownload}
+            disabled={!audioBlobUrl || isLoadingAudio}
+            className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 rounded-xl transition-all shadow-2xs cursor-pointer active:scale-95"
           >
-            <Download size={15} /> Download Audio
-          </a>
+            <Download size={14} className="text-slate-400" />
+            <span>Download Audio</span>
+          </button>
           <button
             onClick={handleCopyLink}
-            className="flex-1 inline-flex items-center justify-center gap-2 text-[13px] font-[600] text-gray-700 bg-white border border-gray-200 hover:bg-gray-50 px-4 py-2.5 rounded-lg transition-colors shadow-sm"
+            disabled={!interactionId}
+            className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 text-xs font-bold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2.5 rounded-xl transition-all shadow-2xs cursor-pointer active:scale-95"
           >
-            {copied ? <CheckCircle2 size={15} className="text-emerald-500" /> : <Copy size={15} />} 
-            {copied ? "Copied URL" : "Copy Direct URL"}
+            {copied ? <CheckCircle2 size={14} className="text-emerald-500" /> : <Copy size={14} className="text-slate-400" />} 
+            <span>{copied ? "Copied URL" : "Copy Audio Link"}</span>
           </button>
         </div>
       </div>

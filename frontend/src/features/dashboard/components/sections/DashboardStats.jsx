@@ -1,82 +1,96 @@
-import React from "react";
-import DashboardOverviewGrid from "./DashboardOverviewGrid";
-import { Users, UserCheck, UserPlus, Clock, Percent, Headphones, GraduationCap } from "lucide-react";
+import React, { useMemo } from "react";
+import { KPICard } from "@/components/dashboard-ui/KPICard";
+import { Users, UserCheck, UserPlus, Percent, Headphones, UserRoundPlus } from "lucide-react";
 
 const kpiConfigMap = {
   "Total Leads": {
     icon: Users,
-    bgClass: "bg-blue-50",
-    textClass: "text-blue-600",
+    iconBgClassName: "bg-blue-50",
+    iconClassName: "text-blue-600",
+    href: "/dashboard/management/leads?filter=all",
+    displayTitle: "Total Leads",
   },
   "Active Leads": {
     icon: UserCheck,
-    bgClass: "bg-emerald-50",
-    textClass: "text-emerald-600",
+    iconBgClassName: "bg-emerald-50",
+    iconClassName: "text-emerald-600",
+    href: "/dashboard/management/leads?filter=active",
+    displayTitle: "Active Leads",
   },
   "New Today": {
     icon: UserPlus,
-    bgClass: "bg-purple-50",
-    textClass: "text-purple-600",
+    iconBgClassName: "bg-purple-50",
+    iconClassName: "text-purple-600",
+    href: "/dashboard/management/leads?filter=today",
+    displayTitle: "New Today",
   },
   "Pending Assign": {
-    icon: Clock,
-    bgClass: "bg-amber-50",
-    textClass: "text-amber-600",
+    icon: UserRoundPlus,
+    iconBgClassName: "bg-amber-50",
+    iconClassName: "text-amber-600",
+    href: "/dashboard/management/leads?filter=unassigned",
+    displayTitle: "Pending Assignment",
   },
   "Conversion Rate": {
     icon: Percent,
-    bgClass: "bg-rose-50",
-    textClass: "text-rose-600",
+    iconBgClassName: "bg-rose-50",
+    iconClassName: "text-rose-600",
+    onClick: () => {
+      const el = document.getElementById("lead-funnel");
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth" });
+      }
+    },
+    displayTitle: "Conversion Rate",
   },
   "Telecallers": {
     icon: Headphones,
-    bgClass: "bg-cyan-50",
-    textClass: "text-cyan-600",
-  },
-  "Admissions": {
-    icon: GraduationCap,
-    bgClass: "bg-teal-50",
-    textClass: "text-teal-600",
+    iconBgClassName: "bg-cyan-50",
+    iconClassName: "text-cyan-600",
+    href: "/dashboard/management/user-directory",
+    displayTitle: "Active Telecallers",
   },
 };
 
-function CustomKPICard({ title, value, icon: Icon, bgClass, textClass }) {
-  return (
-    <div className="bg-white border border-[#EEF2F7] rounded-[24px] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex flex-col justify-between h-full min-h-[140px] font-outfit">
-      {/* Top-Left Icon */}
-      <div className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 ${bgClass} ${textClass}`}>
-        <Icon size={20} strokeWidth={2.2} />
-      </div>
-
-      {/* Value and Label */}
-      <div className="flex flex-col">
-        <span className="text-3xl md:text-4xl font-bold text-slate-900 leading-none tracking-tight">
-          {value}
-        </span>
-        <span className="text-sm text-slate-500 mt-1.5 font-medium">{title}</span>
-      </div>
-    </div>
-  );
-}
-
 export default function DashboardStats({ stats = [] }) {
-  return (
-    <DashboardOverviewGrid>
-      {stats.map((item) => {
-        const config = kpiConfigMap[item.title] || kpiConfigMap["Total Leads"];
-        const Icon = config.icon;
+  // Order exactly: Total Leads, Active Leads, New Today, Pending Assign, Conversion Rate, Telecallers
+  const orderedKeys = ["Total Leads", "Active Leads", "New Today", "Pending Assign", "Conversion Rate", "Telecallers"];
+  
+  const statsMap = useMemo(() => {
+    const map = new Map();
+    stats.forEach(s => map.set(s.title, s));
+    return map;
+  }, [stats]);
 
+  const filteredStats = useMemo(() => {
+    return orderedKeys.map(key => {
+      const item = statsMap.get(key);
+      const config = kpiConfigMap[key];
+      if (!item) return null;
+      return {
+        ...item,
+        title: config.displayTitle,
+        config
+      };
+    }).filter(Boolean);
+  }, [statsMap]);
+
+  return (
+    <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 font-outfit">
+      {filteredStats.map((item) => {
         return (
-          <CustomKPICard
-            key={item.id}
+          <KPICard
+            key={item.title}
             title={item.title}
             value={item.value}
-            icon={Icon}
-            bgClass={config.bgClass}
-            textClass={config.textClass}
+            icon={item.config.icon}
+            iconBgClassName={item.config.iconBgClassName}
+            iconClassName={item.config.iconClassName}
+            href={item.config.href}
+            onClick={item.config.onClick}
           />
         );
       })}
-    </DashboardOverviewGrid>
+    </div>
   );
-}
+}
